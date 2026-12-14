@@ -156,12 +156,14 @@ single-segment bus location, unless Level Zero or HIP supplies it.
 
 #### macOS
 
-The CPU brand is read from `sysctl` when Python reports only a
-generic architecture name. Apple GPU memory is shared with system RAM, so the
-profile uses a memory amount only when `system_profiler` reports one; otherwise
-total GPU memory is 0 GB and free GPU memory is unknown. When a Metal device
-can be uniquely matched by name to a `system_profiler` GPU, three additional
-fields are available:
+The CPU brand is read from `sysctl` when Python reports only a generic
+architecture name. GPU memory is taken from `system_profiler` or IORegistry
+when available; integrated GPUs share it with system RAM. Otherwise total GPU
+memory is 0 GB. Free GPU memory is unknown. A GPU is reported as Metal-capable
+only when Metal or `system_profiler` confirms support. Metal devices are matched
+to profiler GPUs using IORegistry or an unambiguous name; Metal also provides
+a fallback when the profiler is unavailable. Three additional fields are
+available:
 
 - `metal_recommended_working_set_gb`: Metal's estimated performance threshold,
   not dedicated or free VRAM and not used in the model-memory estimate.
@@ -171,9 +173,11 @@ fields are available:
   persistent hardware identifier.
 
 These fields are `None` when unavailable or ambiguous. A family list can be
-empty when none of the checked families are supported. Apple silicon GPUs do
-not expose PCI/PNP identifiers through this probe, and macOS does not report a
-separate graphics driver version here.
+empty when none of the checked families are supported; System Profiler can
+also supply a family when Metal cannot. On PCI-based Macs, IORegistry can
+provide PCI identifiers and bus location. When the Metal registry entry
+identifies a loaded kernel driver, its version is reported. PNP identifiers and
+GPU UUIDs remain unknown.
 
 ### Software inventory
 

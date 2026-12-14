@@ -1,5 +1,6 @@
 import ctypes
 import json
+import plistlib
 from types import SimpleNamespace
 
 import pytest
@@ -63,6 +64,179 @@ def test_apple_probe_attaches_metal_details_by_unique_name(monkeypatch):
     assert data["metal_recommended_working_set_gb"] == 10.5
     assert data["metal_gpu_families"] == ["Apple 7", "Mac 2"]
     assert data["metal_registry_id"] == 42
+
+
+def test_intel_mac_matches_profiler_and_metal_names(monkeypatch):
+    display = {"sppci_model": "Intel HD Graphics 6000", "spdisplays_vram_shared": "1536 MB",
+               "spdisplays_device-id": "0x1626", "spdisplays_vendor": "Intel"}
+    monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout=json.dumps({"SPDisplaysDataType": [display]}),
+    ))
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [
+        _metal.MetalDevice("Intel(R) Iris(TM) Graphics 6000", 1.5, ["Mac 1", "Common 2"], 42),
+    ])
+
+    found = gpu_module._detect_apple()
+    assert found[0].metal_recommended_working_set_gb == 1.5
+    assert found[0].metal_gpu_families == ["Mac 1", "Common 2"]
+    assert found[0].metal_registry_id == 42
+    assert found[0].pci_device_id == "0x1626"
+
+
+def test_macos_registry_correlates_metal_and_pci_properties(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_displays", lambda: [{
+        "sppci_model": "Profiler name", "spdisplays_device-id": "0x1626",
+    }])
+    monkeypatch.setattr(gpu_module, "_macos_pci_devices", lambda: [{
+        "device-id": b"\x26\x16\x00\x00", "vendor-id": b"\x86\x80\x00\x00",
+        "pcidebug": "0:2:0", "IORegistryEntryChildren": [{
+            "IORegistryEntryID": 42, "VRAM,totalMB": 1536,
+        }],
+    }])
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [
+        _metal.MetalDevice("Different name", 1.5, ["Mac 1"], 42),
+    ])
+
+    gpu = gpu_module._detect_apple()[0]
+    assert gpu.accelerator is AcceleratorType.APPLE_METAL
+    assert (gpu.pci_vendor_id, gpu.pci_device_id, gpu.pci_bus_id) == ("0x8086", "0x1626", "00:02.0")
+    assert gpu.total_memory_gb == 1.5
+    assert gpu.free_memory_gb is None
+    assert gpu.metal_registry_id == 42
+    assert gpu.metal_gpu_families == ["Mac 1"]
+
+
+@pytest.mark.parametrize("display,expected", [
+    ({"spdisplays_metal": "Metal 3"}, True),
+    ({"spdisplays_metalfamily": "spdisplays_mtlgpufamilymac1"}, True),
+    ({"spdisplays_metal": "Metal: Not Supported"}, False),
+    ({"spdisplays_metal": "spdisplays_metal_unsupported"}, False),
+    ({}, False),
+])
+def test_macos_display_requires_metal_evidence(monkeypatch, display, expected):
+    monkeypatch.setattr(gpu_module, "_macos_displays", lambda: [{"sppci_model": "GPU", **display}])
+    monkeypatch.setattr(gpu_module, "_macos_pci_devices", lambda: [])
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [])
+    gpu = gpu_module._detect_apple()[0]
+    assert (gpu.accelerator is AcceleratorType.APPLE_METAL) is expected
+    if "spdisplays_metalfamily" in display:
+        assert gpu.metal_gpu_families == ["Mac 1"]
+
+
+def test_macos_uses_metal_when_profiler_fails(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_displays", lambda: [])
+    monkeypatch.setattr(gpu_module, "_macos_pci_devices", lambda: [])
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [_metal.MetalDevice("GPU", 2, ["Mac 1"], 42)])
+    gpu = gpu_module._detect_apple()[0]
+    assert gpu.name == "GPU"
+    assert gpu.accelerator is AcceleratorType.APPLE_METAL
+    assert gpu.total_memory_gb == 0
+    assert gpu.metal_registry_id == 42
+
+
+def test_macos_metal_fallback_uses_registry_properties(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_displays", lambda: [])
+    monkeypatch.setattr(gpu_module, "_macos_pci_devices", lambda: [{
+        "device-id": b"\x26\x16", "vendor-id": b"\x86\x80", "pcidebug": "0:2:0",
+        "IORegistryEntryChildren": [{"IORegistryEntryID": 42, "VRAM,totalMB": 1536}],
+    }])
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [_metal.MetalDevice("GPU", 1.5, None, 42)])
+    gpu = gpu_module._detect_apple()[0]
+    assert (gpu.pci_vendor_id, gpu.pci_device_id, gpu.pci_bus_id) == ("0x8086", "0x1626", "00:02.0")
+    assert gpu.total_memory_gb == 1.5
+
+
+def test_macos_kernel_driver_version_requires_registry_match(monkeypatch):
+    entry = {"IORegistryEntryChildren": [{
+        "IORegistryEntryID": 42, "CFBundleIdentifierKernel": "com.apple.driver.Example",
+    }]}
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout="125 0 com.apple.driver.Example (18.0.8) UUID\n")
+
+    monkeypatch.setattr(gpu_module.subprocess, "run", run)
+    assert gpu_module._macos_driver_version(entry, 42) == "18.0.8"
+    assert calls == [["kextstat", "-b", "com.apple.driver.Example"]]
+    assert gpu_module._macos_driver_version(entry, 99) is None
+    assert len(calls) == 1
+
+
+def test_macos_kernel_driver_version_handles_probe_failure(monkeypatch):
+    entry = {"IORegistryEntryID": 42, "CFBundleIdentifierKernel": "com.apple.driver.Example"}
+    monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=1, stdout="",
+    ))
+    assert gpu_module._macos_driver_version(entry, 42) is None
+
+
+def test_macos_accelerator_registry_enriches_matching_gpu(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_accelerators", lambda: [{
+        "IORegistryEntryID": 42, "VRAM,totalMB": 1536,
+        "CFBundleIdentifierKernel": "com.apple.driver.Example",
+    }])
+    monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout="125 0 com.apple.driver.Example (18.0.8) UUID\n",
+    ))
+    gpus = [GPUInfo(0, "GPU", AcceleratorType.APPLE_METAL, 0, None, metal_registry_id=42),
+            GPUInfo(1, "Other", AcceleratorType.APPLE_METAL, 0, None, metal_registry_id=99)]
+    found = gpu_module._attach_macos_accelerator_details(gpus)
+    assert found[0].total_memory_gb == 1.5
+    assert found[0].driver_version == "18.0.8"
+    assert found[1] == gpus[1]
+
+
+def test_macos_accelerator_registry_rejects_duplicate_ids(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_accelerators", lambda: [
+        {"IORegistryEntryID": 42, "VRAM,totalMB": 1536},
+    ])
+    gpus = [GPUInfo(index, "GPU", AcceleratorType.APPLE_METAL, 0, None, metal_registry_id=42)
+            for index in range(2)]
+    assert gpu_module._attach_macos_accelerator_details(gpus) == gpus
+
+
+def test_macos_registry_memory_rejects_conflicting_values():
+    entry = {"IORegistryEntryChildren": [{"VRAM,totalMB": 1536}, {"VRAM,totalMB": 2048}]}
+    assert gpu_module._macos_registry_memory(entry) == 0
+
+
+def test_macos_duplicate_pci_ids_do_not_attach_ambiguous_details(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_displays", lambda: [
+        {"sppci_model": "Display A", "spdisplays_device-id": "0x1626"},
+        {"sppci_model": "Display B", "spdisplays_device-id": "0x1626"},
+    ])
+    monkeypatch.setattr(gpu_module, "_macos_pci_devices", lambda: [
+        {"device-id": b"\x26\x16", "vendor-id": b"\x86\x80", "IORegistryEntryID": 42},
+    ])
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [_metal.MetalDevice("Other", 2, ["Mac 1"], 42)])
+    found = gpu_module._detect_apple()
+    assert all(gpu.accelerator is AcceleratorType.NONE and gpu.pci_vendor_id is None for gpu in found)
+    assert all(gpu.metal_registry_id is None for gpu in found)
+
+
+def test_macos_registry_match_takes_precedence_over_name(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_macos_displays", lambda: [{
+        "sppci_model": "GPU A", "spdisplays_device-id": "0x1626",
+    }])
+    monkeypatch.setattr(gpu_module, "_macos_pci_devices", lambda: [{
+        "device-id": b"\x26\x16", "IORegistryEntryID": 42,
+    }])
+    monkeypatch.setattr(_metal, "metal_devices", lambda: [
+        _metal.MetalDevice("GPU A", 3, ["Mac 2"], 99),
+        _metal.MetalDevice("GPU B", 1.5, ["Mac 1"], 42),
+    ])
+    gpu = gpu_module._detect_apple()[0]
+    assert gpu.metal_registry_id == 42
+    assert gpu.metal_recommended_working_set_gb == 1.5
+
+
+def test_macos_registry_plist_is_parsed(monkeypatch):
+    data = [{"device-id": b"\x26\x16", "IORegistryEntryID": 42}]
+    monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout=plistlib.dumps(data),
+    ))
+    assert gpu_module._macos_pci_devices() == data
 
 
 def test_metal_working_set_does_not_change_model_memory(monkeypatch):

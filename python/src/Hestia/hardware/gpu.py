@@ -5,6 +5,7 @@ import importlib
 import json
 import logging
 import platform
+import plistlib
 import re
 import subprocess
 from dataclasses import replace
@@ -486,7 +487,7 @@ def _detect_intel_linux() -> list[GPUInfo]:
     return gpus
 
 
-def _detect_apple() -> list[GPUInfo]:
+def _macos_displays() -> list[dict]:
     try:
         result = subprocess.run(
             ["system_profiler", "SPDisplaysDataType", "-json"],
@@ -497,32 +498,218 @@ def _detect_apple() -> list[GPUInfo]:
         )
         if result.returncode != 0:
             return []
-        displays = json.loads(result.stdout).get("SPDisplaysDataType", [])
+        data = json.loads(result.stdout)
+        displays = data.get("SPDisplaysDataType", []) if isinstance(data, dict) else []
         if not isinstance(displays, list):
             return []
-        displays = [display for display in displays if isinstance(display, dict)]
-        gpus = []
-        for index, display in enumerate(displays):
-            raw_memory = display.get("spdisplays_vram") or display.get("spdisplays_vram_shared", "0 MB")
-            total_gb = _parse_memory(raw_memory)
-            gpus.append(GPUInfo(
-                index=index,
-                name=display.get("sppci_model", f"Apple GPU {index}"),
-                accelerator=AcceleratorType.APPLE_METAL,
-                total_memory_gb=total_gb,
-                free_memory_gb=None,
-            ))
-        return _attach_metal_details(gpus, _metal.metal_devices()) if gpus else gpus
+        return [display for display in displays if isinstance(display, dict)]
     except (OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
-        logger.debug("Apple GPU detection failed: %s", error)
+        logger.debug("macOS display profiler failed: %s", error)
         return []
+
+
+def _macos_ioreg_devices(device_class: str) -> list[dict]:
+    try:
+        result = subprocess.run(
+            ["ioreg", "-r", "-c", device_class, "-a"],
+            capture_output=True, timeout=10, check=False,
+        )
+        if result.returncode != 0:
+            return []
+        devices = plistlib.loads(result.stdout)
+        return [device for device in devices if isinstance(device, dict)] if isinstance(devices, list) else []
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, plistlib.InvalidFileException) as error:
+        logger.debug("macOS %s registry probe failed: %s", device_class, error)
+        return []
+
+
+def _macos_pci_devices() -> list[dict]:
+    return _macos_ioreg_devices("IOPCIDevice")
+
+
+def _macos_accelerators() -> list[dict]:
+    return _macos_ioreg_devices("IOAccelerator")
+
+
+def _macos_pci_id(value) -> str | None:
+    if isinstance(value, bytes) and len(value) >= 2:
+        return f"0x{int.from_bytes(value[:2], 'little'):04x}"
+    if isinstance(value, str) and re.fullmatch(r"0x[0-9a-fA-F]{4}", value):
+        return value.lower()
+    return None
+
+
+def _macos_registry_ids(entry: dict) -> set[int]:
+    identifiers = set()
+    if isinstance(entry.get("IORegistryEntryID"), int):
+        identifiers.add(entry["IORegistryEntryID"])
+    children = entry.get("IORegistryEntryChildren", [])
+    if isinstance(children, list):
+        for child in children:
+            if isinstance(child, dict):
+                identifiers.update(_macos_registry_ids(child))
+    return identifiers
+
+
+def _macos_registry_memory(entry: dict) -> float:
+    def collect(node):
+        amount = node.get("VRAM,totalMB")
+        if isinstance(amount, (int, float)) and 0 < amount < float("inf"):
+            amounts.add(amount)
+        children = node.get("IORegistryEntryChildren", [])
+        if isinstance(children, list):
+            for child in children:
+                if isinstance(child, dict):
+                    collect(child)
+
+    amounts = set()
+    collect(entry)
+    return amounts.pop() / 1024 if len(amounts) == 1 else 0.0
+
+
+def _macos_pci_bus(value) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"\d+:\d+:\d+", value):
+        return None
+    bus, device, function = (int(part) for part in value.split(":"))
+    if bus > 255 or device > 31 or function > 7:
+        return None
+    return f"{bus:02x}:{device:02x}.{function:x}"
+
+
+def _macos_driver_version(entry: dict, registry_id: int | None) -> str | None:
+    if registry_id is None:
+        return None
+    if entry.get("IORegistryEntryID") == registry_id:
+        bundle = entry.get("CFBundleIdentifierKernel") or entry.get("CFBundleIdentifier")
+        if not isinstance(bundle, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bundle):
+            return None
+        try:
+            result = subprocess.run(["kextstat", "-b", bundle], capture_output=True, text=True,
+                                    timeout=5, check=False)
+            if result.returncode == 0:
+                match = re.search(r"(?:^|\s)" + re.escape(bundle) + r"\s+\(([0-9][A-Za-z0-9.+_-]*)\)",
+                                  result.stdout, re.MULTILINE)
+                return match.group(1) if match else None
+        except (OSError, subprocess.SubprocessError, TypeError) as error:
+            logger.debug("macOS graphics driver version unavailable: %s", error)
+        return None
+    children = entry.get("IORegistryEntryChildren", [])
+    if isinstance(children, list):
+        for child in children:
+            if isinstance(child, dict) and registry_id in _macos_registry_ids(child):
+                return _macos_driver_version(child, registry_id)
+    return None
+
+
+def _attach_macos_accelerator_details(gpus: list[GPUInfo]) -> list[GPUInfo]:
+    if not any(gpu.metal_registry_id is not None for gpu in gpus):
+        return gpus
+    entries = _macos_accelerators()
+    enriched = []
+    for gpu in gpus:
+        matches = [entry for entry in entries if gpu.metal_registry_id is not None and
+                   entry.get("IORegistryEntryID") == gpu.metal_registry_id]
+        same_id = [other for other in gpus if gpu.metal_registry_id is not None and
+                   other.metal_registry_id == gpu.metal_registry_id]
+        if len(matches) != 1 or len(same_id) != 1:
+            enriched.append(gpu)
+            continue
+        entry = matches[0]
+        enriched.append(replace(
+            gpu,
+            total_memory_gb=gpu.total_memory_gb or _macos_registry_memory(entry),
+            driver_version=_macos_driver_version(entry, gpu.metal_registry_id),
+        ))
+    return enriched
+
+
+def _macos_metal_reported(display: dict) -> bool:
+    family = display.get("spdisplays_metalfamily")
+    if isinstance(family, str) and family.lower().startswith("spdisplays_mtlgpufamily"):
+        return True
+    metal = display.get("spdisplays_metal")
+    if not isinstance(metal, str):
+        return False
+    metal = metal.strip().lower()
+    return (metal.startswith("metal ") or metal.startswith("supported")
+            or metal == "spdisplays_metal_supported") and "not supported" not in metal
+
+
+def _macos_metal_family(display: dict) -> list[str] | None:
+    family = display.get("spdisplays_metalfamily")
+    if not isinstance(family, str):
+        return None
+    match = re.fullmatch(r"spdisplays_mtlgpufamily(apple|mac|common)(\d+)", family, re.IGNORECASE)
+    return [f"{match.group(1).capitalize()} {match.group(2)}"] if match else None
+
+
+def _detect_apple() -> list[GPUInfo]:
+    displays = _macos_displays()
+    devices = _metal.metal_devices()
+    pci_devices = _macos_pci_devices() if displays or devices else []
+    if not displays:
+        gpus = []
+        for index, device in enumerate(devices):
+            matching_pci = [entry for entry in pci_devices if device.registry_id is not None and
+                            device.registry_id in _macos_registry_ids(entry)]
+            pci = matching_pci[0] if len(matching_pci) == 1 else {}
+            gpus.append(GPUInfo(
+                index=index, name=device.name, accelerator=AcceleratorType.APPLE_METAL,
+                total_memory_gb=_macos_registry_memory(pci), free_memory_gb=None,
+                pci_vendor_id=_macos_pci_id(pci.get("vendor-id")),
+                pci_device_id=_macos_pci_id(pci.get("device-id")),
+                pci_bus_id=_macos_pci_bus(pci.get("pcidebug")),
+                metal_recommended_working_set_gb=device.recommended_working_set_gb,
+                metal_gpu_families=device.families, metal_registry_id=device.registry_id,
+            ))
+        return _attach_macos_accelerator_details(gpus)
+
+    gpus = []
+    for index, display in enumerate(displays):
+        raw_memory = display.get("spdisplays_vram") or display.get("spdisplays_vram_shared", "0 MB")
+        device_id = _macos_pci_id(display.get("spdisplays_device-id"))
+        matching_pci = [entry for entry in pci_devices if device_id and
+                        _macos_pci_id(entry.get("device-id")) == device_id]
+        same_id = [other for other in displays if device_id and
+                   _macos_pci_id(other.get("spdisplays_device-id")) == device_id]
+        pci = matching_pci[0] if len(matching_pci) == len(same_id) == 1 else {}
+        matching_metal = [device for device in devices if device.registry_id is not None and
+                          device.registry_id in _macos_registry_ids(pci)]
+        metal = matching_metal[0] if len(matching_metal) == 1 else None
+        gpus.append(GPUInfo(
+            index=index,
+            name=display.get("sppci_model") or f"Apple GPU {index}",
+            accelerator=AcceleratorType.APPLE_METAL if metal or _macos_metal_reported(display) else AcceleratorType.NONE,
+            total_memory_gb=_parse_memory(raw_memory) or _macos_registry_memory(pci),
+            free_memory_gb=None,
+            pci_device_id=device_id,
+            pci_vendor_id=_macos_pci_id(pci.get("vendor-id")),
+            pci_bus_id=_macos_pci_bus(pci.get("pcidebug")),
+            metal_recommended_working_set_gb=metal.recommended_working_set_gb if metal else None,
+            metal_gpu_families=metal.families if metal and metal.families is not None else _macos_metal_family(display),
+            metal_registry_id=metal.registry_id if metal else None,
+        ))
+    return _attach_macos_accelerator_details(_attach_metal_details(gpus, devices))
+
+
+def _metal_match_name(name: str) -> str:
+    normalized = name.casefold()
+    if normalized.startswith("intel"):
+        normalized = re.sub(r"\((?:r|tm)\)|\b(?:hd|iris)\b", "", normalized)
+    return " ".join(normalized.split())
 
 
 def _attach_metal_details(gpus: list[GPUInfo], devices: list[_metal.MetalDevice]) -> list[GPUInfo]:
     enriched = []
     for gpu in gpus:
-        matching_gpus = [other for other in gpus if other.name == gpu.name]
-        matching_devices = [device for device in devices if device.name == gpu.name]
+        if gpu.metal_registry_id is not None:
+            enriched.append(gpu)
+            continue
+        name = _metal_match_name(gpu.name)
+        matching_gpus = [other for other in gpus if _metal_match_name(other.name) == name]
+        matching_devices = [device for device in devices if _metal_match_name(device.name) == name and
+                            not any(other.metal_registry_id is not None and
+                                    other.metal_registry_id == device.registry_id for other in gpus)]
         if len(matching_gpus) != 1 or len(matching_devices) != 1:
             logger.debug("Metal device match unavailable or ambiguous for %s", gpu.name)
             enriched.append(gpu)
@@ -530,8 +717,9 @@ def _attach_metal_details(gpus: list[GPUInfo], devices: list[_metal.MetalDevice]
         device = matching_devices[0]
         enriched.append(replace(
             gpu,
+            accelerator=AcceleratorType.APPLE_METAL,
             metal_recommended_working_set_gb=device.recommended_working_set_gb,
-            metal_gpu_families=device.families,
+            metal_gpu_families=device.families if device.families is not None else gpu.metal_gpu_families,
             metal_registry_id=device.registry_id,
         ))
     return enriched
