@@ -25,7 +25,7 @@ def test_nvidia_smi_fallback_detects_windows_gpu_when_nvml_is_unavailable(monkey
     monkeypatch.setattr(gpu_module, "_detect_nvidia", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_intel_windows", lambda: [])
-    monkeypatch.setattr(gpu_module, "_detect_integrated_windows", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_generic_windows_video_controllers", lambda: [])
     commands = []
 
     def run(command, **kwargs):
@@ -71,7 +71,7 @@ def test_nvidia_smi_fallback_is_skipped_when_nvml_finds_gpu(monkeypatch):
     )
     monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_intel_windows", lambda: [])
-    monkeypatch.setattr(gpu_module, "_detect_integrated_windows", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_generic_windows_video_controllers", lambda: [])
 
     found = gpu_module.detect_gpus(system_name="Windows")
 
@@ -159,3 +159,23 @@ def test_nvidia_probe_keeps_available_partial_pci_info(monkeypatch, pci_info, bu
     monkeypatch.setattr(gpu_module.importlib, "import_module", lambda _: nvml)
     found = gpu_module._detect_nvidia()[0]
     assert (found.pci_bus_id, found.pci_vendor_id, found.pci_device_id) == (bus_id, vendor_id, device_id)
+
+
+def test_nvidia_smi_fallback_detects_linux_gpu_when_nvml_is_unavailable(monkeypatch):
+    monkeypatch.setattr(gpu_module, "_detect_nvidia", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_intel_linux", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_integrated_linux", lambda: [])
+
+    def run(command, **kwargs):
+        return SimpleNamespace(
+            returncode=0,
+            stdout='"NVIDIA GeForce RTX 4090", 24564, 22000, 555.1, 00000000:01:00.0, GPU-linux\n',
+        )
+
+    monkeypatch.setattr(gpu_module.subprocess, "run", run)
+    found = gpu_module.detect_gpus(system_name="Linux")
+
+    assert len(found) == 1
+    assert found[0].accelerator is AcceleratorType.NVIDIA_CUDA
+    assert found[0].pci_bus_id == "0000:01:00.0"

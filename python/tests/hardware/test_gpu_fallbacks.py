@@ -53,6 +53,7 @@ def test_integrated_linux_fallback_and_duplicate_intel_probe(monkeypatch, tmp_pa
     (card / "uevent").write_text("PCI_SLOT_NAME=0000:00:02.0\n", encoding="utf-8")
     monkeypatch.setattr(gpu_module, "Path", lambda path: tmp_path)
     monkeypatch.setattr(gpu_module, "_detect_nvidia", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_nvidia_smi", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [])
 
     found = gpu_module.detect_gpus(system_name="Linux")
@@ -142,3 +143,27 @@ def test_multiple_identical_gpus_preserved(monkeypatch):
     # Both have same device ID (same chip model) but different UUIDs
     assert found[0].pci_device_id == found[1].pci_device_id
     assert found[0].uuid != found[1].uuid
+
+
+def test_discrete_amd_windows_controller_is_detected_once(monkeypatch):
+    class Result:
+        returncode = 0
+        stdout = json.dumps([{
+            "Name": "AMD Radeon RX 7900 XT",
+            "AdapterRAM": 20 * 1024**3,
+            "DriverVersion": "24.10",
+            "PNPDeviceID": r"PCI\\VEN_1002&DEV_744C\\discrete",
+            "LocationInfo": "PCI bus 3, device 0, function 0",
+        }])
+
+    monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: Result())
+    monkeypatch.setattr(gpu_module, "_detect_nvidia", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_intel_windows", lambda: [])
+
+    found = gpu_module.detect_gpus(system_name="Windows")
+
+    assert len(found) == 1
+    assert found[0].name == "AMD Radeon RX 7900 XT"
+    assert found[0].accelerator is AcceleratorType.AMD_ROCM
+    assert found[0].total_memory_gb == 20.0

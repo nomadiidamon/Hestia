@@ -48,6 +48,10 @@ class CommandCheck:
 		version_parser: Callable[[str], str | None] | None = None,
 		timeout_seconds: float = 5.0,
 	) -> None:
+		if bool(version_args) != (version_parser is not None):
+			raise ValueError("Version arguments and parser must be supplied together")
+		if version_parser is not None and not callable(version_parser):
+			raise TypeError("Version parser must be callable")
 		if timeout_seconds <= 0:
 			raise ValueError("timeout_seconds must be positive")
 		self.command = command

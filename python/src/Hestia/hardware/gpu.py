@@ -39,7 +39,7 @@ def detect_gpus(system_name: str | None = None) -> list[GPUInfo]:
     
     # Probe dedicated GPUs first
     nvidia_gpus = _detect_nvidia()
-    if not nvidia_gpus and system_name == "Windows":
+    if not nvidia_gpus:
         nvidia_gpus = _detect_nvidia_smi()
     gpus.extend(nvidia_gpus)
     gpus.extend(_detect_amd())
@@ -50,7 +50,7 @@ def detect_gpus(system_name: str | None = None) -> list[GPUInfo]:
     
     # Always probe for integrated graphics (supplements dedicated GPU detection)
     if system_name == "Windows":
-        gpus.extend(_detect_integrated_windows())
+        gpus.extend(_detect_generic_windows_video_controllers())
     elif system_name == "Linux":
         gpus.extend(_detect_integrated_linux())
     
@@ -379,9 +379,13 @@ def _detect_amd() -> list[GPUInfo]:
         for index, (_, details) in enumerate(payload.items()):
             if not isinstance(details, dict):
                 continue
-            total = int(details.get("VRAM Total Memory (B)", 0))
-            used_value = details.get("VRAM Total Used Memory (B)")
-            used = int(used_value) if used_value is not None else None
+            try:
+                total = int(details.get("VRAM Total Memory (B)", 0))
+                used_value = details.get("VRAM Total Used Memory (B)")
+                used = int(used_value) if used_value is not None else None
+            except (TypeError, ValueError):
+                logger.debug("Skipping AMD GPU entry with malformed memory fields")
+                continue
             if total <= 0:
                 continue
             gpus.append(GPUInfo(
@@ -443,6 +447,11 @@ def _read_sys_file(path: Path) -> str | None:
 
 
 def _detect_intel_linux() -> list[GPUInfo]:
+    """Detect integrated graphics (AMD Radeon, Intel).
+    
+    Checks /sys/class/drm for devices with AMD (0x1002) or Intel (0x8086) vendor IDs.
+    Extracts vendor/device IDs and PCI bus information for unique identification.
+    """
     gpus = []
     try:
         cards = sorted(
@@ -734,7 +743,7 @@ def _parse_memory(value: str) -> float:
         return 0.0
 
 
-def _detect_integrated_windows() -> list[GPUInfo]:
+def _detect_generic_windows_video_controllers() -> list[GPUInfo]:
     """Detect integrated graphics (AMD Radeon, Intel).
     
     Queries Win32_VideoController for all video adapters not already detected via
@@ -763,9 +772,6 @@ def _detect_integrated_windows() -> list[GPUInfo]:
             name = entry.get("Name", "")
             if not name:
                 continue
-            
-            # Determine accelerator type based on name
-            # Skip NVIDIA as it's detected separately via NVML
             name_lower = name.lower()
             if "nvidia" in name_lower or "geforce" in name_lower:
                 continue
@@ -774,9 +780,7 @@ def _detect_integrated_windows() -> list[GPUInfo]:
             elif "intel" in name_lower:
                 accelerator = AcceleratorType.INTEL_ONEAPI
             else:
-                # Unknown GPU type - skip to avoid false positives
                 continue
-            
             gpus.append(GPUInfo(
                 index=index,
                 name=name,

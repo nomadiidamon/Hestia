@@ -13,7 +13,6 @@ from packaging.version import InvalidVersion, Version
 class DependencyKind(str, Enum):
 	PYTHON_PACKAGE = "python_package"
 	SYSTEM_COMMAND = "system_command"
-	COMMAND = "system_command"
 	SYSTEM_LIBRARY = "system_library"
 	DRIVER = "driver"
 	FILE = "file"

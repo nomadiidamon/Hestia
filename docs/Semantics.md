@@ -132,13 +132,17 @@ These apply to the implemented hardware package:
 #### Windows
 
 - PowerShell being absent is not an error.
-- When NVML finds no NVIDIA devices, GPU discovery tries `nvidia-smi` as a
-  fallback; it runs without a shell and has a timeout.
+- When NVML finds no NVIDIA devices, GPU discovery also tries `nvidia-smi`
+  on any platform where the tool is available; it runs without a shell and has
+  a timeout.
 - PnP device instance IDs are exposed separately as `pnp_device_id`; they are
   not GPU UUIDs.
 - A single-segment PCI location omits the domain, so it is reported as
   `bus:device.function` instead of guessing the domain unless Level Zero or
   HIP supplies the full address.
+- When `rocm-smi` is unavailable, AMD Radeon adapters—including
+  discrete cards—may be discovered through generic `Win32_VideoController`
+  device-name matching.
 
 #### macOS
 

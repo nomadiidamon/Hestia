@@ -110,6 +110,13 @@ def test_command_check_is_configured_and_bounded(monkeypatch):
 	assert check().status is DependencyStatus.TIMED_OUT
 
 
+def test_command_check_requires_version_parser_with_version_args():
+	with pytest.raises(ValueError, match="Version arguments and parser"):
+		CommandCheck("app", version_args=("--version",))
+	with pytest.raises(ValueError, match="Version arguments and parser"):
+		CommandCheck("app", version_parser=parse_first_version)
+
+
 def test_path_environment_and_caller_supplied_service_checks(tmp_path, monkeypatch):
 	file_path = tmp_path / "config.ini"
 	file_path.write_text("value", encoding="utf-8")
@@ -162,3 +169,4 @@ def test_dependency_types_cover_each_kind(tmp_path):
 		DependencyKind.CUSTOM,
 	]
 	assert DependencySpec is Dependency
+assert not hasattr(DependencyKind, "COMMAND")

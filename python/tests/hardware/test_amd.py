@@ -90,6 +90,7 @@ def test_amd_integrated_windows_uuid_from_hip(monkeypatch):
 
     monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: Result())
     monkeypatch.setattr(gpu_module, "_detect_nvidia", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_nvidia_smi", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_intel_windows", lambda: [])
     monkeypatch.setattr(_hip, "amd_device_uuids", lambda system: [("0000:03:00.0", "amd-uuid")])
@@ -107,6 +108,7 @@ def test_amd_uuid_discovery_deduplicates_rocm_and_integrated_probes(monkeypatch)
                          pci_bus_id="0000:03:00.0", pci_vendor_id="0x1002",
                          pci_device_id="0x1234")
     monkeypatch.setattr(gpu_module, "_detect_nvidia", lambda: [])
+    monkeypatch.setattr(gpu_module, "_detect_nvidia_smi", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_amd", lambda: [amd])
     monkeypatch.setattr(gpu_module, "_detect_intel_linux", lambda: [])
     monkeypatch.setattr(gpu_module, "_detect_integrated_linux", lambda: [integrated])
@@ -179,3 +181,27 @@ def test_hip_missing_runtime_and_uuid_api_are_optional(monkeypatch, caplog):
     with caplog.at_level("DEBUG"):
         assert _hip.amd_device_uuids("Linux") == []
     assert "HIP GPU identification unavailable" in caplog.text
+
+
+def test_amd_probe_skips_malformed_entry_and_keeps_valid_gpu(monkeypatch):
+    class Result:
+        returncode = 0
+        stdout = json.dumps({
+            "card0": {
+                "VRAM Total Memory (B)": "8589934592.0",
+                "VRAM Total Used Memory (B)": "1073741824",
+                "PCI Bus": "0000:03:00.0",
+            },
+            "card1": {
+                "VRAM Total Memory (B)": str(8 * 1024**3),
+                "VRAM Total Used Memory (B)": str(2 * 1024**3),
+                "PCI Bus": "0000:04:00.0",
+            },
+        })
+
+    monkeypatch.setattr(gpu_module.subprocess, "run", lambda *args, **kwargs: Result())
+    found = gpu_module._detect_amd()
+
+    assert len(found) == 1
+    assert found[0].pci_bus_id == "0000:04:00.0"
+    assert found[0].free_memory_gb == 6.0
