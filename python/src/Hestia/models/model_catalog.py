@@ -30,8 +30,16 @@ class ModelRecord:
     @classmethod
     def from_name(cls, name: str) -> "ModelRecord":
         family, separator, tag = name.partition(":")
-        match = re.match(r"^(\d+(?:\.\d+)?)b(?:-|$)", tag) if separator else None
-        return cls(name, family, float(match.group(1)) if match else None)
+        if separator:
+            moe_match = re.match(r"^(\d+)x(\d+(?:\.\d+)?)b(?:-|$)", tag, re.IGNORECASE)
+            if moe_match:
+                parameters = int(moe_match.group(1)) * float(moe_match.group(2))
+            else:
+                match = re.match(r"^(\d+(?:\.\d+)?)b(?:-|$)", tag, re.IGNORECASE)
+                parameters = float(match.group(1)) if match else None
+        else:
+            parameters = None
+        return cls(name, family, parameters)
 
 
 @dataclass(frozen=True)

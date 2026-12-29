@@ -82,6 +82,13 @@ outcomes.
 - When no entries survive the constraints, the returned lists are empty and
   `reasoning` explains the exclusion. `categories` also includes any custom
   catalog categories.
+- Supported quantization labels are `q1`-`q8` (including `_` suffix forms),
+  `q8`, `int8`, `fp16`, `bf16`, `fp32`, and `f32`. Unsupported quantization
+  labels exclude only that model entry instead of raising an error.
+- Constraint filtering can walk from the budget-resolved tier down to smaller
+  tiers and returns the first tier with qualifying models. Only when every tier
+  is empty do the returned lists become empty and `reasoning` explain the
+  exclusion. `categories` also includes any custom catalog categories.
 
 ### Compatibility
 
@@ -243,4 +250,4 @@ Run them with `python/scripts/run_tests.bat`.
 
 ### macOS and Linux
 
-Run them with `python/scripts/run_tests.sh`.
+Run them with `python/scripts/run_tests.sh`

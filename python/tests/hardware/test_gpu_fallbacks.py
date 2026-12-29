@@ -30,6 +30,21 @@ def test_integrated_gpu_fallback_windows(monkeypatch):
     assert found[0].free_memory_gb is None
 
 
+def test_linux_sysfs_pci_slot_names_are_normalized(monkeypatch, tmp_path):
+    card = tmp_path / "card0" / "device"
+    card.mkdir(parents=True)
+    (card / "vendor").write_text("0x8086", encoding="utf-8")
+    (card / "device").write_text("0x1234", encoding="utf-8")
+    (card / "uevent").write_text("PCI_SLOT_NAME=0000:00:02.0  \n", encoding="utf-8")
+    monkeypatch.setattr(gpu_module, "Path", lambda path: tmp_path)
+
+    intel = gpu_module._detect_intel_linux()
+    integrated = gpu_module._detect_integrated_linux()
+
+    assert intel[0].pci_bus_id == "0000:00:02.0"
+    assert integrated[0].pci_bus_id == "0000:00:02.0"
+
+
 def test_integrated_linux_fallback_and_duplicate_intel_probe(monkeypatch, tmp_path):
     card = tmp_path / "card0" / "device"
     card.mkdir(parents=True)

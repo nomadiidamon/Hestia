@@ -211,3 +211,48 @@ def test_public_api_and_no_hardware_probing_during_import():
     code = "import sys, Hestia; assert 'pynvml' not in sys.modules"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
     subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_custom_catalog_fp16_quantization_is_supported_and_unknown_is_excluded():
+    fp16_entry = ModelCatalogEntry(
+        AcceleratorType.NONE, ModelSize.TINY,
+        {"models": (ModelRecord("example:1b", "example", 1),)},
+        "fp16", 1, 4096, "Slow",
+    )
+    result = ModelRecommender(
+        HardwareProfile(available_for_models_gb=4),
+        catalog=ModelCatalog([fp16_entry]),
+    ).recommend()
+    assert result.recommended_models == ["example:1b"]
+
+    unknown_entry = fp16_entry.__class__(
+        AcceleratorType.NONE, ModelSize.TINY,
+        {"models": (ModelRecord("example:1b", "example", 1),)},
+        "weird-format", 1, 4096, "Slow",
+    )
+    result = ModelRecommender(
+        HardwareProfile(available_for_models_gb=1),
+        catalog=ModelCatalog([unknown_entry]),
+    ).recommend()
+    assert result.recommended_models == []
+
+
+def test_constraint_filtering_falls_back_to_smaller_tier():
+    large_entry = ModelCatalogEntry(
+        AcceleratorType.NVIDIA_CUDA, ModelSize.LARGE,
+        {"models": (ModelRecord("large:5b", "large", 5),)},
+        "q4_k_m", 1, 4096, "Slow",
+    )
+    tiny_entry = ModelCatalogEntry(
+        AcceleratorType.NVIDIA_CUDA, ModelSize.TINY,
+        {"models": (ModelRecord("tiny:1b", "tiny", 1),)},
+        "q4_k_m", 1, 4096, "Fast",
+    )
+    result = ModelRecommender(
+        HardwareProfile(available_for_models_gb=24, primary_accelerator=AcceleratorType.NVIDIA_CUDA),
+        ModelRecommendationWeight(max_parameters_billions=1),
+        ModelCatalog([large_entry, tiny_entry]),
+    ).recommend()
+    assert result.model_size is ModelSize.TINY
+    assert result.recommended_models == ["tiny:1b"]
+    assert "Smaller tier used due to constraints: tiny" in result.reasoning

@@ -122,3 +122,11 @@ def test_models_does_not_import_hardware():
     code = "import sys, Hestia.models; assert not any(m.startswith('Hestia.hardware') for m in sys.modules)"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
     subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_moe_model_name_parameter_estimates():
+    mixtral = ModelRecord.from_name("mixtral:8x7b")
+    assert mixtral.parameters_billions == 56.0
+
+    qwen = ModelRecord.from_name("qwen3:30b-a3b")
+    assert qwen.parameters_billions == 30.0

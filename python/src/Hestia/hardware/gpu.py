@@ -468,7 +468,7 @@ def _detect_intel_linux() -> list[GPUInfo]:
                 # Extract PCI_SLOT_NAME from uevent file
                 for line in pci_path.split('\n'):
                     if 'PCI_SLOT_NAME' in line:
-                        pci_bus_id = line.split('=', 1)[-1]
+                        pci_bus_id = _normalize_pci_bus_id(line.split('=', 1)[-1])
                         break
             
             gpus.append(GPUInfo(
@@ -844,7 +844,7 @@ def _detect_integrated_linux() -> list[GPUInfo]:
             if pci_path:
                 for line in pci_path.split('\n'):
                     if 'PCI_SLOT_NAME' in line:
-                        pci_bus_id = line.split('=', 1)[-1]
+                        pci_bus_id = _normalize_pci_bus_id(line.split('=', 1)[-1])
                         break
             
             index = len(gpus)

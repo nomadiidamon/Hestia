@@ -100,10 +100,8 @@ class ModelRecommender(Recommender[ModelRecommendation]):
     def recommend(self) -> ModelRecommendation:
         """Return a recommendation for the selected catalog tier.
 
-        @bug Filtering only the selected tier can yield an empty result even
-        when a smaller tier contains suitable models.
-        @todo Check eligible smaller tiers before reporting that all catalog
-        entries were disregarded.
+        Constraint filtering walks from the initially resolved tier down to
+        smaller tiers within the memory budget until one has qualifying models.
         """
         available = self.profile.available_for_models_gb
         if not math.isfinite(available) or available < 0:
@@ -121,12 +119,7 @@ class ModelRecommender(Recommender[ModelRecommendation]):
         if unknown:
             raise ValueError(f"Unknown model capabilities: {', '.join(sorted(unknown))}")
 
-        included = {model.name for category in self.weight.include_capabilities
-                    for model in entry.categories.get(category, ())}
-        excluded = {model.name for category in self.weight.exclude_capabilities
-                    for model in entry.categories.get(category, ())}
-
-        def acceptable(model: ModelRecord) -> bool:
+        def acceptable(model: ModelRecord, candidate_entry: ModelCatalogEntry) -> bool:
             family = model.family.casefold()
             return (
                 model.name not in excluded
@@ -136,21 +129,49 @@ class ModelRecommender(Recommender[ModelRecommendation]):
                 and model.parameters_billions is not None
                 and (self.weight.max_parameters_billions is None
                      or model.parameters_billions <= self.weight.max_parameters_billions)
-                and _estimated_memory_gb(model.parameters_billions, info.quantization) <= budget
+                and _estimated_memory_gb(model.parameters_billions, candidate_entry.quantization) <= budget
             )
 
         preference = {family: index for index, family in enumerate(self.weight.preferred_families)}
 
-        def category(name: str) -> list[str]:
-            models = [model for model in entry.categories.get(name, ()) if acceptable(model)]
-            models.sort(key=lambda model: preference.get(model.family.casefold(), len(preference)))
-            return [model.name for model in models]
+        def categories_for(candidate_entry: ModelCatalogEntry) -> dict[str, list[str]]:
+            def category(name: str) -> list[str]:
+                models = [model for model in candidate_entry.categories.get(name, ())
+                          if acceptable(model, candidate_entry)]
+                models.sort(key=lambda model: preference.get(model.family.casefold(), len(preference)))
+                return [model.name for model in models]
+            return {name: category(name) for name in candidate_entry.categories}
 
-        categories = {name: category(name) for name in entry.categories}
+        included = {model.name for category_name in self.weight.include_capabilities
+                    for catalog_entry in self.catalog.entries
+                    for model in catalog_entry.categories.get(category_name, ())}
+        excluded = {model.name for category_name in self.weight.exclude_capabilities
+                    for catalog_entry in self.catalog.entries
+                    for model in catalog_entry.categories.get(category_name, ())}
+
+        categories = categories_for(entry)
+        used_smaller_tier = False
+        sizes = list(ModelSize)
+        if not any(categories.values()):
+            for candidate_size in reversed(sizes[:sizes.index(entry.size)]):
+                try:
+                    candidate_entry = self.catalog.resolve(accelerator, candidate_size)
+                except LookupError:
+                    continue
+                candidate_categories = categories_for(candidate_entry)
+                if any(candidate_categories.values()):
+                    entry = candidate_entry
+                    info = ModelInfo.from_catalog_entry(entry)
+                    categories = candidate_categories
+                    used_smaller_tier = True
+                    break
+
         reasoning = _reasoning(self.profile)
         reasoning += f" | Memory budget: {budget:.1f}GB (estimated weights; runtime memory may be higher)"
         if entry.size is not size or entry.accelerator is not accelerator:
             reasoning += f" | Catalog fallback: {entry.accelerator.value}/{entry.size.value}"
+        if used_smaller_tier:
+            reasoning += f" | Smaller tier used due to constraints: {entry.size.value}"
         if not any(categories.values()):
             reasoning += " | All catalog entries were disregarded due to constraints or unknown model size."
         return ModelRecommendation(
@@ -169,18 +190,24 @@ class ModelRecommender(Recommender[ModelRecommendation]):
 
 
 def _estimated_memory_gb(parameters_billions: float, quantization: str) -> float:
-    """Estimate weight storage in GiB with 25% overhead; runtime memory can be higher.
+    """Estimate weight storage in GiB with 25% overhead.
 
-    @bug Catalog entries accept quantizations such as fp16 that this estimator
-    cannot handle, causing recommendation to fail.
-    @todo Support additional quantizations or validate them when constructing
-    catalog entries.
-    @note The estimate does not guarantee that runtime memory fits the budget.
+    Supported labels are q1-q8, q8, fp16/bf16 (16-bit), int8 (8-bit), and
+    fp32/f32 (32-bit). Unsupported labels exclude the model from consideration.
     """
-    match = re.match(r"^q([1-8])(?:_|$)", quantization.lower())
-    if match is None:
-        raise ValueError(f"Cannot estimate memory for quantization {quantization!r}")
-    return parameters_billions * 1_000_000_000 * int(match.group(1)) / 8 * 1.25 / 1024**3
+    quantization = quantization.lower().strip()
+    match = re.match(r"^q([1-8])(?:_|$)", quantization)
+    if match:
+        bits = int(match.group(1))
+    elif quantization in {"q8", "int8"}:
+        bits = 8
+    elif quantization in {"fp16", "bf16"}:
+        bits = 16
+    elif quantization in {"fp32", "f32"}:
+        bits = 32
+    else:
+        return math.inf
+    return parameters_billions * 1_000_000_000 * bits / 8 * 1.25 / 1024**3
 
 
 def _model_size(available_gb: float) -> ModelSize:
