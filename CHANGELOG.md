@@ -9,12 +9,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Added a generic Windows `Win32_VideoController` GPU probe for AMD Radeon and Intel adapters, including discrete AMD devices when `rocm-smi` is unavailable.
 - Added Linux support for the `nvidia-smi` fallback when NVML finds no devices.
 - Added `NxMb` model-tag parsing for total parameter estimates, such as `mixtral:8x7b`.
-- Added release-planning coverage for a Python version/platform test matrix and project-wide version validation tooling.
+- Added dedicated tests for Doctor health and failure reporting.
+- Added logging tests for Livy route replacement, shutdown, message routing, and logger-level restoration.
 
 ### Changed
 - Improved model recommendation filtering to fall back from an empty tier to smaller qualifying tiers.
 - Updated the Windows GPU probe name and documentation to reflect that it handles generic video controllers rather than only integrated graphics.
-- Updated project planning documentation and the license copyright holder.
+- Capped the RAM-derived model-memory estimate at total physical memory before applying headroom.
+- Made dependency batch registration atomic when names are duplicated.
+- Fixed pre-commit test and encoding hooks to prefer active or repository virtual environments instead of global Python launchers.
+- Normalized software version-probe output and allowed built-in version parsers to accept leading spaces and tabs.
+- Updated the project license copyright holder.
 
 ### Fixed
 - Fixed model recommendation crashes for supported non-`qN` quantization labels while excluding unsupported labels safely.
@@ -23,6 +28,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Fixed `CommandCheck` construction by requiring version arguments and a version parser as a pair.
 - Removed the obsolete `DependencyKind.COMMAND` enum alias.
 - Removed malformed ternary expressions from macOS GPU parsing.
+- Documented the empty install-plan `group_id` sentinel and atomic dependency registration behavior.
+
+### Documentation
+- Added Python and C++ dependency tables to the root README and Architecture guide, and a Python dependency table to the Python implementation guide.
+- Documented logging behavior in Concepts and Semantics.
+- Updated Windows GPU and cross-platform NVIDIA fallback guarantees in Semantics.
 
 ## [0.6.0] - 2026-11-23
 

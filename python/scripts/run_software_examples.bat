@@ -1,11 +1,16 @@
 @echo off
+setlocal
+set "PYTHON_EXE="
 set "PYTHONPATH=%~dp0..\src;%PYTHONPATH%"
-where py >nul 2>nul
-if %errorlevel%==0 (
-    py -3 "%~dp0..\..\examples\python\run_software.py" %*
+if defined VIRTUAL_ENV if exist "%VIRTUAL_ENV%\Scripts\python.exe" set "PYTHON_EXE=%VIRTUAL_ENV%\Scripts\python.exe"
+if not defined PYTHON_EXE if exist "%~dp0..\.venv\Scripts\python.exe" set "PYTHON_EXE=%~dp0..\.venv\Scripts\python.exe"
+if not defined PYTHON_EXE if exist "%~dp0..\..\.venv\Scripts\python.exe" set "PYTHON_EXE=%~dp0..\..\.venv\Scripts\python.exe"
+if defined PYTHON_EXE (
+    "%PYTHON_EXE%" "%~dp0..\..\examples\python\run_software.py" %*
 ) else (
-    python "%~dp0..\..\examples\python\run_software.py" %*
+    where py >nul 2>nul
+    if not errorlevel 1 (py -3 "%~dp0..\..\examples\python\run_software.py" %*) else (python "%~dp0..\..\examples\python\run_software.py" %*)
 )
-set rc=%errorlevel%
+set "TEST_RC=%errorlevel%"
 pause
-exit /b %rc%
+exit /b %TEST_RC%

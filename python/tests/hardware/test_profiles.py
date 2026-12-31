@@ -114,3 +114,15 @@ def test_gpu_serialization_preserves_unknown_memory_and_identifiers():
         "0000:01:00.0", "gpu-id", "0x8086", "0x1234",
     )
     assert data["pnp_device_id"] == "pnp-id"
+
+
+def test_detector_caps_available_memory_to_total_ram(monkeypatch):
+    monkeypatch.setattr(detector_module.memory, "detect_memory", lambda: {
+        "total_gb": 8.0, "available_gb": 12.0,
+    })
+    monkeypatch.setattr(detector_module.gpu, "detect_gpus", lambda: [])
+
+    profile = HardwareDetector().detect()
+
+    assert profile.ram_available_gb == 12.0
+    assert profile.available_for_models_gb == pytest.approx(8.0 * 0.7)

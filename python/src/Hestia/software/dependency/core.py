@@ -112,8 +112,13 @@ class DependencyRegistry:
 		self._dependencies[dependency.name] = dependency
 
 	def register_many(self, dependencies: Sequence[Dependency]) -> None:
+		"""Register a batch atomically; duplicate names leave the registry unchanged."""
+		seen: set[str] = set()
 		for dependency in dependencies:
-			self.register(dependency)
+			if dependency.name in self._dependencies or dependency.name in seen:
+				raise ValueError(f"Dependency already registered: {dependency.name}")
+			seen.add(dependency.name)
+		self._dependencies.update((dependency.name, dependency) for dependency in dependencies)
 
 	def check(self, name: str) -> DependencyResult:
 		dependency = self._dependencies[name]

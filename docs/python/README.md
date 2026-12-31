@@ -85,12 +85,18 @@ python/
     `-- models/
 ```
 
-## Requirements
+## Python Dependencies
 
-- Python version satisfying `project.ini`'s `[compatibility] python_requires`
-  (currently 3.10 or later).
-- Runtime dependencies: `psutil`, `packaging`.
-- Optional extras: `nvidia` (`nvidia-ml-py`), `dev` (`pytest`).
+Python must satisfy `project.ini`'s `[compatibility] python_requires`
+(currently 3.10 or later).
+
+| Dependency | Version | Purpose |
+|---|---|---|
+| `auctor-utils` | `>=0.2.1` | Terminal colors and TTY support, Livy diagnostic logging, and installation progress display. |
+| `psutil` | `>=5.9.0` | CPU and memory discovery. |
+| `packaging` | `>=23.0` | Parse and evaluate dependency version constraints. |
+| `nvidia-ml-py` (optional `nvidia` extra) | `>=12.0.0` | Query NVIDIA GPU information through NVML. |
+| `pytest` (optional `dev` extra) | `>=7.0` | Run the Python test suite. |
 
 ## Setting Up a Dev Environment
 

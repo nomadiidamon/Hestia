@@ -295,3 +295,13 @@ def test_installer_lists_failed_dependencies_once_in_action_order():
 	assert not report.succeeded
 	assert report.failed_dependencies == ["second", "first"]
 	assert report.to_dict()["failed_dependencies"] == ["second", "first"]
+
+
+def test_empty_install_plan_uses_empty_group_id_sentinel():
+	installer = Installer(DependencyRegistry(), {})
+
+	plan = installer.plan([], {})
+
+	assert plan.group_id == ""
+	assert plan.actions == ()
+	assert plan.skipped_dependencies == ()

@@ -186,6 +186,7 @@ class Installer:
 		requests: Sequence[InstallRequest],
 		check_results: Mapping[str, DependencyResult],
 	) -> InstallPlan:
+		"""Plan requests; an empty request sequence produces a plan with group_id ``""``."""
 		groups = {request.group_id for request in requests}
 		if len(groups) > 1:
 			raise ValueError("An install plan must contain one dependency group")

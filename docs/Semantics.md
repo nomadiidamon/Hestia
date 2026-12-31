@@ -121,8 +121,8 @@ These apply to the implemented hardware package:
 - Primary accelerator selection excludes devices marked unavailable.
 - `GPUInfo.free_memory_gb` is `None` when unknown (serialized as JSON `null`);
   zero means a measured zero. Callers must handle the optional value.
-- `available_for_models_gb` uses 70% of available RAM as headroom and caps it
-  at 80% of the smallest known free-memory value among available devices of the
+- `available_for_models_gb` uses 70% of available RAM capped at total RAM, then
+  caps it at 80% of the smallest known free-memory value among available devices of the
   selected accelerator type, including measured zero. When no such measurement
   exists, it uses the RAM estimate. It is an estimate, not a runtime guarantee.
 - The memory estimate is an input to [model recommendations](#model-recommendations).
@@ -164,7 +164,8 @@ These apply to the implemented hardware package:
   timeouts; a found path remains present even if probing fails. Executing a
   configured program may have side effects; this is not a sandbox. Probe output
   uses the platform default text encoding with replacement for undecodable
-  bytes; unrecognized versions remain unknown.
+  bytes; unrecognized versions remain unknown. Combined probe output is
+  stripped before it is passed to the configured parser.
 - `SoftwareProfile.to_dict()` preserves catalog order and returns JSON-friendly
   tool records with presence, path, version, probe status, and a message.
 
@@ -189,6 +190,9 @@ These apply to the implemented hardware package:
   distributions, commands on `PATH`, files, directories, and environment
   variables. Service, system-library, driver, and custom checks require
   caller-provided probes.
+- `DependencyRegistry.register_many()` validates the full batch before adding
+  any entries. If a name is already registered or repeated within the batch,
+  it raises `ValueError` and leaves the registry unchanged.
 - A command version query runs only when the caller provides fixed arguments
   and an optional parser; it uses a timeout and does not search for or execute
   arbitrary commands. Missing, failed, timed-out, and unknown checks are
@@ -197,7 +201,6 @@ These apply to the implemented hardware package:
 - Service probes enforce their own supplied timeout.
 
 ### Doctor reports
-
 - `Doctor.run()` aggregates selected dependency checks and caller-provided
   diagnostics. Its `healthy` result is false for a required unsatisfied
   dependency or an error-severity diagnostic; warnings alone do not make it
@@ -206,12 +209,24 @@ These apply to the implemented hardware package:
   `to_dict()` form contains a JSON-friendly list. Running a doctor report never
   installs or repairs software.
 
+### Logging
+
+- `configure_logging()` initializes a Livy route, replaces any prior Hestia
+  Livy route, and sets the `Hestia` logger to the requested level. Standard
+  logging propagation remains enabled.
+- Reconfiguring replaces and closes the previous route while preserving the
+  logger level that preceded the first configuration. `shutdown_logging()`
+  detaches and closes the active route and restores that prior level; repeated
+  shutdown calls have no additional effect.
+
 ### Installation
 
 - `Installer.plan()` accepts caller-defined actions for registered
   dependencies and skips dependencies already satisfied. `Installer.execute()`
   requires authorization matching the plan group and every action ID, then
   invokes only the named injected backends and rechecks affected dependencies.
+- `Installer.plan()` returns `group_id == ""` for an empty request sequence;
+  the resulting plan has no actions or skipped dependencies.
 - Missing backends, backend failures, timeouts, and recheck results are
   reported. Hestia supplies no default package-manager backend, package
   selection policy, privilege escalation, or security sandbox. The

@@ -63,7 +63,7 @@ def _detect_tool(
 			definition.name, path, None, VersionProbeStatus.FAILED,
 			f"Version probe exited with status {completed.returncode}",
 		)
-	output = "\n".join(part for part in (completed.stdout, completed.stderr) if part)
+	output = "\n".join(part for part in (completed.stdout, completed.stderr) if part).strip()
 	try:
 		version = command.version_parser(output)
 		if version is not None and (not isinstance(version, str) or not version.strip()):

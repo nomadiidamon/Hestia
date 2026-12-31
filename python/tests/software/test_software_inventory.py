@@ -171,8 +171,10 @@ def test_bad_version_parser_is_reported(monkeypatch, tmp_path, parser):
 	("name", "output", "version"),
 	[
 		("git", "git version 2.47.1.windows.1\n", "2.47.1.windows.1"),
+		("git", "  git version 2.47.1.windows.1\n", "2.47.1.windows.1"),
 		("git", "git version 2.39.3 (Apple Git-146)\n", "2.39.3"),
 		("python", "Python 3.14.0rc1\n", "3.14.0rc1"),
+		("python", "\tPython 3.14.0rc1\n", "3.14.0rc1"),
 		("ollama", "Warning: server unavailable\nollama version is 0.6.1\n", "0.6.1"),
 		("git", "git version unknown\n", None),
 		("ollama", "model 1.2.3\n", None),
@@ -206,3 +208,21 @@ def test_invalid_catalog_and_public_exports():
 	assert Hestia.detect_software is detect_software
 	assert Hestia.SoftwareProfile is SoftwareProfile
 	assert detect_software(()).tools == ()
+
+
+def test_version_probe_strips_output_before_parsing(monkeypatch, tmp_path):
+	seen = []
+	definition = SoftwareDefinition(
+		"tool", ("tool",), ("--version",),
+		lambda output: seen.append(output) or output,
+	)
+	monkeypatch.setattr(detection.shutil, "which", lambda _: str(tmp_path / "tool"))
+	monkeypatch.setattr(
+		detection.subprocess, "run",
+		lambda args, **kwargs: subprocess.CompletedProcess(args, 0, "  version 1.2.3  \n", ""),
+	)
+
+	tool = detect_software((definition,)).tools[0]
+
+	assert seen == ["version 1.2.3"]
+	assert tool.version == "version 1.2.3"

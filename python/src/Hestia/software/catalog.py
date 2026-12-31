@@ -65,19 +65,19 @@ class SoftwareDefinition:
 
 def _parse_git(output: str) -> str | None:
 	match = re.search(
-		r"(?im)^git version\s+(\d+\.\d+(?:\.[a-zA-Z0-9.+-]+)?)(?: \(Apple Git-[^)]+\))?\s*$",
+		r"(?im)^[ \t]*git version\s+(\d+\.\d+(?:\.[a-zA-Z0-9.+-]+)?)(?: \(Apple Git-[^)]+\))?\s*$",
 		output,
 	)
 	return match.group(1) if match else None
 
 
 def _parse_python(output: str) -> str | None:
-	match = re.search(r"(?im)^Python\s+(\d+\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)?)\s*$", output)
+	match = re.search(r"(?im)^[ \t]*Python\s+(\d+\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)?)\s*$", output)
 	return match.group(1) if match else None
 
 
 def _parse_ollama(output: str) -> str | None:
-	match = re.search(r"(?im)^ollama version (?:is\s+)?(\d+\.\d+\.\d+[a-zA-Z0-9.+-]*)\s*$", output)
+	match = re.search(r"(?im)^[ \t]*ollama version (?:is\s+)?(\d+\.\d+\.\d+[a-zA-Z0-9.+-]*)\s*$", output)
 	return match.group(1) if match else None
 
 

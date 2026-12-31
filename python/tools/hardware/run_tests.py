@@ -15,12 +15,8 @@ def main() -> int:
     print("[Hestia.hardware] run tests")
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", *TARGETS, *sys.argv[1:]],
-        cwd=PYTHON_DIR, capture_output=True, text=True,
+        cwd=PYTHON_DIR,
     )
-    print(proc.stdout + proc.stderr, end="")
-    mode = "a" if os.environ.get("HESTIA_TEST_APPEND") else "w"
-    with OUTPUT_FILE.open(mode, encoding="utf-8") as output:
-        output.write(proc.stdout + proc.stderr)
     return proc.returncode
 
 

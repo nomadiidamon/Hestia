@@ -170,3 +170,15 @@ def test_dependency_types_cover_each_kind(tmp_path):
 	]
 	assert DependencySpec is Dependency
 assert not hasattr(DependencyKind, "COMMAND")
+
+
+def test_register_many_is_atomic_on_duplicate_name():
+	registry = DependencyRegistry()
+	first = DependencySpec("first", lambda: CheckResult(DependencyStatus.SATISFIED, "Found"))
+	duplicate = DependencySpec("first", lambda: CheckResult(DependencyStatus.MISSING, "Missing"))
+	later = DependencySpec("later", lambda: CheckResult(DependencyStatus.SATISFIED, "Found"))
+
+	with pytest.raises(ValueError, match="Dependency already registered: first"):
+		registry.register_many([first, duplicate, later])
+
+	assert registry.dependencies == {}

@@ -34,6 +34,24 @@ Hestia does not choose packages or package
 managers or install or repair anything during a check or report. See the [Python implementation
 guide](https://nomadiidamon.github.io/Hestia/python_implementation.html) for supported checks and limits.
 
+## Dependencies
+
+### Python
+
+| Dependency | Version | Purpose |
+|---|---|---|
+| `auctor-utils` | `>=0.2.1` | Terminal colors and TTY support, Livy diagnostic logging, and installation progress display. |
+| `psutil` | `>=5.9.0` | CPU and memory discovery. |
+| `packaging` | `>=23.0` | Parse and evaluate dependency version constraints. |
+| `nvidia-ml-py` (optional `nvidia` extra) | `>=12.0.0` | Query NVIDIA GPU information through NVML. |
+| `pytest` (optional `dev` extra) | `>=7.0` | Run the Python test suite. |
+
+### C++
+
+| Dependency | Version | Purpose |
+|---|---|---|
+| None declared | N/A | The C++ tree is a placeholder and currently has no third-party dependencies. |
+
 ## Documentation
 
 | Doc | Purpose |

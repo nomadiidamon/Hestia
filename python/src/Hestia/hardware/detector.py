@@ -47,7 +47,9 @@ class HardwareDetector:
             platform_info = {"name": "Unknown", "version": "Unknown", "python_version": "Unknown"}
 
         primary = _primary_accelerator(detected_gpus)
-        available = max(0.0, float(ram.get("available_gb", 0.0))) * 0.7
+        total_ram = max(0.0, float(ram.get("total_gb", 0.0)))
+        available_ram = min(total_ram, max(0.0, float(ram.get("available_gb", 0.0))))
+        available = available_ram * 0.7
         known_free_vram = [
             item.free_memory_gb
             for item in detected_gpus

@@ -5,13 +5,28 @@ ROOT="$(git rev-parse --show-toplevel)"
 
 echo "Checking UTF-8 encoding under examples, docs, cpp/src, and python/src..."
 
-if python3 -c "import sys" >/dev/null 2>&1; then
-    python3 "$ROOT/tools/fix_encoding.py" --check
+PYTHON=""
+if [ -n "$VIRTUAL_ENV" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then
+	PYTHON="$VIRTUAL_ENV/bin/python"
+elif [ -n "$VIRTUAL_ENV" ] && [ -x "$VIRTUAL_ENV/Scripts/python.exe" ]; then
+	PYTHON="$VIRTUAL_ENV/Scripts/python.exe"
+elif [ -x "$ROOT/.venv/bin/python" ]; then
+	PYTHON="$ROOT/.venv/bin/python"
+elif [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+	PYTHON="$ROOT/.venv/Scripts/python.exe"
+elif python3 -c "import sys" >/dev/null 2>&1; then
+	PYTHON="python3"
 elif python -c "import sys" >/dev/null 2>&1; then
-    python "$ROOT/tools/fix_encoding.py" --check
+	PYTHON="python"
 elif py -3 -c "import sys" >/dev/null 2>&1; then
-    py -3 "$ROOT/tools/fix_encoding.py" --check
+	PYTHON="py -3"
 else
-    echo "ERROR: No working Python interpreter found."
-    exit 1
+	echo "ERROR: No working Python interpreter found."
+	exit 1
+fi
+
+if [ "$PYTHON" = "py -3" ]; then
+	py -3 "$ROOT/tools/fix_encoding.py" --check
+else
+	"$PYTHON" "$ROOT/tools/fix_encoding.py" --check
 fi

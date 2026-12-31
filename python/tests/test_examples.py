@@ -6,13 +6,18 @@ import json
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "python" / "src"
-EXAMPLES = sorted((ROOT / "examples" / "python").rglob("*.py"))
+EXAMPLES = sorted(
+    path for path in (ROOT / "examples" / "python").rglob("*.py")
+    if path.name not in {"run_all.py", "run_hardware.py", "run_models.py",
+                          "run_recommendations.py", "run_software.py"}
+)
 
 FORMAT_PAIRS = [
     ("hardware/hardware_02_report.py", "hardware/hardware_01_profile.py"),
@@ -38,9 +43,7 @@ def test_example_formats_are_separate(text_example, json_example):
     directory = ROOT / "examples" / "python"
     outputs = []
     for example in (text_example, json_example):
-        result = subprocess.run(
-            [sys.executable, str(directory / example)], capture_output=True, text=True, timeout=60, env=env,
-        )
+        result = _run_example(example)
         assert result.returncode == 0, result.stderr
         outputs.append(result.stdout)
     assert json.loads(outputs[1]) is not None
@@ -51,10 +54,7 @@ def test_example_formats_are_separate(text_example, json_example):
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_example_runs(example):
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])}
-    result = subprocess.run(
-        [sys.executable, str(example)], capture_output=True, text=True, timeout=120, env=env
-    )
+    result = _run_example(example.relative_to(ROOT / "examples" / "python").as_posix())
     assert result.returncode == 0, result.stderr
 
 
@@ -140,6 +140,7 @@ def test_area_wrapper_sets_import_path_and_propagates_exit(tmp_path, area, exten
     command = [shell, "/d", "/c", str(wrapper)] if extension == "bat" else [shell, str(wrapper)]
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
+    env["HESTIA_TEST_PYTHON"] = sys.executable
     result = subprocess.run(
         command, input="\n", capture_output=True, text=True, timeout=20, cwd=tmp_path, env=env
     )
@@ -148,11 +149,7 @@ def test_area_wrapper_sets_import_path_and_propagates_exit(tmp_path, area, exten
 
 
 def test_simulated_gpu_examples_show_both_scenarios():
-    example = ROOT / "examples" / "python" / "hardware" / "hardware_03_simulated_gpus.py"
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])}
-    result = subprocess.run(
-        [sys.executable, str(example)], capture_output=True, text=True, timeout=60, env=env
-    )
+    result = _run_example("hardware/hardware_03_simulated_gpus.py")
     assert result.returncode == 0, result.stderr
     assert "Simulated integrated GPU fallback" in result.stdout
     assert "Simulated AMD Radeon Graphics" in result.stdout
@@ -164,11 +161,7 @@ def test_simulated_gpu_examples_show_both_scenarios():
 
 
 def test_constrained_recommendation_example_indents_reasoning():
-    example = ROOT / "examples" / "python" / "recommendations" / "recommendation_02_constraints.py"
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])}
-    result = subprocess.run(
-        [sys.executable, str(example)], capture_output=True, text=True, timeout=60, env=env
-    )
+    result = _run_example("recommendations/recommendation_02_constraints.py")
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     reasoning = lines[lines.index("Reasoning:") + 1:]
@@ -177,11 +170,7 @@ def test_constrained_recommendation_example_indents_reasoning():
 
 
 def test_live_recommendation_example_formats_model_lists_and_reasoning():
-    example = ROOT / "examples" / "python" / "recommendations" / "recommendation_01_basic.py"
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])}
-    result = subprocess.run(
-        [sys.executable, str(example)], capture_output=True, text=True, timeout=60, env=env
-    )
+    result = _run_example("recommendations/recommendation_01_basic.py")
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert "[REC] Model Recommendation" in lines
@@ -213,3 +202,12 @@ def test_timed_install_example_reports_every_fraction(monkeypatch):
     assert sum(delays) == 15
     assert [fraction for _, fraction in events] == [second / 15 for second in range(1, 16)]
     assert result.succeeded and backend.installed
+
+
+@lru_cache(maxsize=None)
+def _run_example(example: str):
+    path = ROOT / "examples" / "python" / example if not Path(example).is_absolute() else Path(example)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])}
+    return subprocess.run(
+        [sys.executable, str(path)], capture_output=True, text=True, timeout=60, env=env
+    )

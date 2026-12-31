@@ -75,6 +75,13 @@ checks locate the named command on `PATH`; they run a version query only when
 the caller supplies its arguments.
 The caller can also supply a parser, and the subprocess is bounded by a timeout.
 
+### Logging
+
+`configure_logging()` routes Hestia diagnostics through Auctor's Livy file
+logger. Configuring a new route replaces the previous Hestia Livy route while
+leaving standard logging propagation enabled. `shutdown_logging()` detaches and
+closes the route.
+
 ### Software inventory
 
 `detect_software()` inventories configured command names on `PATH`, including
